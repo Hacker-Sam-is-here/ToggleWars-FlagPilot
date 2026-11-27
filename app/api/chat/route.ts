@@ -85,6 +85,19 @@ const tools = {
       return simplifiedFlags;
     },
   }),
+  toggleFeatureFlag: tool({
+    description: "Turns an existing feature flag on or off for the environment.",
+    inputSchema: z.object({
+      feature_name: z
+        .string()
+        .describe(
+          "The exact name of the existing feature flag to toggle (e.g. dark_mode_v2)."
+        ),
+      enabled: z
+        .boolean()
+        .describe("True to turn the feature flag ON, false to turn it OFF."),
+    }),
+  }),
 };
 
 export async function POST(req: Request) {
@@ -106,7 +119,7 @@ export async function POST(req: Request) {
     const result = streamText({
       model: customOpenAI.chat(modelName),
       system:
-        "You are FlagPilot, a concise and knowledgeable AI assistant for software engineers managing feature flags in Flagsmith. Use listFeatureFlags when you need to inspect existing flags in the project. When the user asks to create a feature flag, call the createFeatureFlag tool using a lowercase snake_case name, a concise description, and an explicit default_enabled boolean.",
+        "You are FlagPilot, a concise and knowledgeable AI assistant for software engineers managing feature flags in Flagsmith. Use listFeatureFlags to inspect existing flags in the project. Use createFeatureFlag (with a lowercase snake_case name, description, and default_enabled boolean) to create a new flag. Use toggleFeatureFlag (with feature_name and enabled boolean) to turn an existing flag on or off.",
       messages: await convertToModelMessages(messages, { tools }),
       tools,
       stopWhen: stepCountIs(5),

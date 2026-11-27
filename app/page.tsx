@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Flag,
   Loader2,
+  Power,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -35,13 +36,18 @@ import {
 const SUGGESTED_PROMPTS = [
   "List all existing feature flags in our Flagsmith project.",
   "Create a new feature flag called dark_mode_v2, disabled by default, for rolling out the dark theme.",
-  "Create a feature flag enable_ai_search that is enabled by default for beta users.",
+  "Turn the dark_mode_v2 feature flag ON.",
 ];
 
 interface CreateFeatureFlagInput {
   name?: string;
   description?: string;
   default_enabled?: boolean;
+}
+
+interface ToggleFeatureFlagInput {
+  feature_name?: string;
+  enabled?: boolean;
 }
 
 export default function ChatPage() {
@@ -186,6 +192,71 @@ export default function ChatPage() {
       tool: "createFeatureFlag",
       toolCallId,
       output: "User rejected the creation.",
+    });
+  };
+
+  const handleApproveToggle = async (
+    toolCallId: string,
+    args: ToggleFeatureFlagInput
+  ) => {
+    setPendingToolIds((prev) => ({ ...prev, [toolCallId]: true }));
+    setToolActionErrors((prev) => {
+      const next = { ...prev };
+      delete next[toolCallId];
+      return next;
+    });
+
+    try {
+      const res = await fetch("/api/flagsmith/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          feature_name: args.feature_name ?? "",
+          enabled: Boolean(args.enabled),
+        }),
+      });
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        const detail =
+          data?.details && typeof data.details === "object"
+            ? JSON.stringify(data.details)
+            : data?.error || `Request failed with status ${res.status}`;
+        throw new Error(detail);
+      }
+
+      await addToolResult({
+        tool: "toggleFeatureFlag",
+        toolCallId,
+        output: "Flag successfully toggled!",
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to toggle feature flag in Flagsmith.";
+      setToolActionErrors((prev) => ({ ...prev, [toolCallId]: message }));
+    } finally {
+      setPendingToolIds((prev) => {
+        const next = { ...prev };
+        delete next[toolCallId];
+        return next;
+      });
+    }
+  };
+
+  const handleRejectToggle = async (toolCallId: string) => {
+    setToolActionErrors((prev) => {
+      const next = { ...prev };
+      delete next[toolCallId];
+      return next;
+    });
+
+    await addToolResult({
+      tool: "toggleFeatureFlag",
+      toolCallId,
+      output: "User rejected the toggle.",
     });
   };
 
@@ -369,6 +440,183 @@ export default function ChatPage() {
                           >
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
                             <span>Checking existing feature flags...</span>
+                          </div>
+                        );
+                      }
+
+                      if (toolName === "toggleFeatureFlag") {
+                        const toggleArgs = (part.input ??
+                          {}) as ToggleFeatureFlagInput;
+                        const isApproving = Boolean(pendingToolIds[toolCallId]);
+                        const actionError = toolActionErrors[toolCallId];
+
+                        if (part.state === "output-available") {
+                          const resultText =
+                            typeof part.output === "string"
+                              ? part.output
+                              : JSON.stringify(part.output);
+                          const wasRejected = resultText
+                            .toLowerCase()
+                            .includes("rejected");
+
+                          return (
+                            <div
+                              key={toolCallId}
+                              className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                                wasRejected
+                                  ? "border-zinc-800 bg-zinc-900/80 text-zinc-400"
+                                  : "border-emerald-500/25 bg-emerald-950/30 text-emerald-300"
+                              }`}
+                            >
+                              {wasRejected ? (
+                                <XCircle className="h-4 w-4 shrink-0 text-zinc-500" />
+                              ) : (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                              )}
+                              <span>Action completed: {resultText}</span>
+                            </div>
+                          );
+                        }
+
+                        if (part.state === "output-error") {
+                          return (
+                            <div
+                              key={toolCallId}
+                              className="flex items-center gap-2.5 rounded-xl border border-red-500/30 bg-red-950/30 px-3.5 py-2.5 text-xs text-red-200"
+                            >
+                              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+                              <span>
+                                Tool error: {part.errorText || "Unknown error"}
+                              </span>
+                            </div>
+                          );
+                        }
+
+                        const isInputStreaming =
+                          part.state === "input-streaming";
+                        const targetStateLabel = toggleArgs.enabled
+                          ? "ON"
+                          : "OFF";
+
+                        return (
+                          <div
+                            key={toolCallId}
+                            className="w-full min-w-[280px] sm:min-w-[380px] overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-900/95 shadow-2xl shadow-black/50"
+                          >
+                            <div className="flex items-center justify-between border-b border-amber-500/20 bg-amber-500/[0.06] px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-orange-500/40 bg-orange-500/15 text-orange-400">
+                                  <Power className="h-3.5 w-3.5" />
+                                </div>
+                                <div>
+                                  <p className="text-xs font-semibold text-amber-100">
+                                    AI wants to change the state of{" "}
+                                    <span className="font-mono text-amber-300">
+                                      {toggleArgs.feature_name || "..."}
+                                    </span>{" "}
+                                    to{" "}
+                                    <span
+                                      className={`font-mono font-bold ${
+                                        toggleArgs.enabled
+                                          ? "text-emerald-400"
+                                          : "text-orange-400"
+                                      }`}
+                                    >
+                                      {targetStateLabel}
+                                    </span>
+                                  </p>
+                                  <p className="font-mono text-[10px] text-zinc-500">
+                                    tool: toggleFeatureFlag
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded-full border border-orange-500/35 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-orange-300">
+                                {isInputStreaming
+                                  ? "PREPARING"
+                                  : "ENVIRONMENT CHANGE"}
+                              </span>
+                            </div>
+
+                            <div className="space-y-3 p-4 text-xs">
+                              <div className="grid grid-cols-[110px_1fr] items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3 py-2.5">
+                                <span className="font-mono text-[11px] text-zinc-500">
+                                  feature_name
+                                </span>
+                                <span className="font-mono font-medium text-amber-200 break-all">
+                                  {toggleArgs.feature_name || "..."}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-[110px_1fr] items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3 py-2.5">
+                                <span className="font-mono text-[11px] text-zinc-500">
+                                  target_state
+                                </span>
+                                <div>
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                                      toggleArgs.enabled
+                                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                                        : "border-orange-500/35 bg-orange-500/10 text-orange-300"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full ${
+                                        toggleArgs.enabled
+                                          ? "bg-emerald-400"
+                                          : "bg-orange-400"
+                                      }`}
+                                    />
+                                    {targetStateLabel}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {actionError && (
+                                <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+                                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                                  <span className="break-words">
+                                    {actionError}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2.5 border-t border-amber-500/15 bg-zinc-900/60 px-4 py-3">
+                              <button
+                                type="button"
+                                disabled={isInputStreaming || isApproving}
+                                onClick={() =>
+                                  void handleRejectToggle(toolCallId)
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-1.5 text-xs font-medium text-red-300 transition-colors hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                Reject
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={
+                                  isInputStreaming ||
+                                  isApproving ||
+                                  !toggleArgs.feature_name
+                                }
+                                onClick={() =>
+                                  void handleApproveToggle(
+                                    toolCallId,
+                                    toggleArgs
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isApproving ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )}
+                                {isApproving ? "Updating..." : "Approve"}
+                              </button>
+                            </div>
                           </div>
                         );
                       }
